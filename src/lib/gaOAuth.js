@@ -8,6 +8,18 @@ const __dirname = path.dirname(__filename);
 const CREDENTIALS_PATH = path.resolve(__dirname, '../../ga-credentials.json');
 const OAUTH_TOKENS_PATH = path.resolve(__dirname, '../../ga-oauth-tokens.json');
 
+const getEnvironmentCredentials = () => {
+  const raw = process.env.GOOGLE_CREDENTIALS_JSON;
+  if (!raw) return null;
+  try {
+    const credentials = JSON.parse(raw);
+    return credentials?.client_email && credentials?.private_key ? credentials : null;
+  } catch (error) {
+    console.warn('[GA Service Account] GOOGLE_CREDENTIALS_JSON is invalid:', error.message);
+    return null;
+  }
+};
+
 const getClientConfig = () => {
   return {
     clientId: process.env.GOOGLE_CLIENT_ID,
@@ -73,11 +85,19 @@ export const clearOAuthTokens = () => {
 };
 
 const getGoogleAuth = () => {
-  if (!googleAuthClient && fs.existsSync(CREDENTIALS_PATH)) {
-    googleAuthClient = new GoogleAuth({
-      keyFile: CREDENTIALS_PATH,
-      scopes: ['https://www.googleapis.com/auth/analytics.readonly'],
-    });
+  if (!googleAuthClient) {
+    const environmentCredentials = getEnvironmentCredentials();
+    if (environmentCredentials) {
+      googleAuthClient = new GoogleAuth({
+        credentials: environmentCredentials,
+        scopes: ['https://www.googleapis.com/auth/analytics.readonly'],
+      });
+    } else if (fs.existsSync(CREDENTIALS_PATH)) {
+      googleAuthClient = new GoogleAuth({
+        keyFile: CREDENTIALS_PATH,
+        scopes: ['https://www.googleapis.com/auth/analytics.readonly'],
+      });
+    }
   }
   return googleAuthClient;
 };
@@ -88,11 +108,13 @@ export const isOAuthConnected = () => {
 };
 
 export const isServiceAccountReady = () => {
-  return fs.existsSync(CREDENTIALS_PATH);
+  return !!getEnvironmentCredentials() || fs.existsSync(CREDENTIALS_PATH);
 };
 
 export const getServiceAccountEmail = () => {
-  if (!isServiceAccountReady()) return null;
+  const environmentCredentials = getEnvironmentCredentials();
+  if (environmentCredentials?.client_email) return environmentCredentials.client_email;
+  if (!fs.existsSync(CREDENTIALS_PATH)) return null;
   try {
     const credentials = JSON.parse(fs.readFileSync(CREDENTIALS_PATH, 'utf8'));
     return typeof credentials.client_email === 'string' ? credentials.client_email : null;
