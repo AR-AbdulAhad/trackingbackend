@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { prisma } from '../lib/prisma.js';
 import { io } from '../index.js';
 import { EDUCATION_TYPES, normalizeEducationType, PACKAGE_TYPES, normalizePackageType, DEFAULT_CONFIGURATOR_STEPS, normalizeStepName, hashValue, sanitizeBigInt } from '../lib/constants.js';
+import { normalizeSchoolName } from '../lib/schools.js';
 
 export { EDUCATION_TYPES, normalizeEducationType, PACKAGE_TYPES, normalizePackageType, hashValue, sanitizeBigInt };
 
@@ -40,7 +41,7 @@ export const processIdentifyVisitor = async (data = {}) => {
   const name = (rawName || customerName || combinedName || '').trim() || undefined;
   const email = (rawEmail || customerEmail || '').trim() || undefined;
   const phone = (rawPhone || customerPhone || fullPhone || '').trim() || undefined;
-  const school = (rawSchool || schoolName || Skolenavn || '').trim() || undefined;
+  const school = normalizeSchoolName(rawSchool || schoolName || Skolenavn) || undefined;
 
   const emailHash = rawEmailHash || (email ? hashValue(email) : undefined);
   const phoneHash = rawPhoneHash || (phone ? hashValue(phone) : undefined);
@@ -233,7 +234,7 @@ export const processVisitorOrderData = async (data = {}) => {
   const name = (rawName || customerName || '').trim() || undefined;
   const email = (rawEmail || customerEmail || '').trim() || undefined;
   const phone = (rawPhone || customerPhone || fullPhone || '').trim() || undefined;
-  const school = (schoolName || rawSchool || Skolenavn || '').trim() || undefined;
+  const school = normalizeSchoolName(schoolName || rawSchool || Skolenavn) || undefined;
 
   // Numerical amount parsing
   const rawNum = rawAmount ?? totalAmount ?? totalPrice ?? finalPrice ?? rawValue;

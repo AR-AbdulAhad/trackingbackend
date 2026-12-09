@@ -1,5 +1,6 @@
 import { prisma } from '../lib/prisma.js';
 import { normalizeEducationType, EDUCATION_TYPES } from '../lib/constants.js';
+import { getSchoolAggregationKey, normalizeSchoolName } from '../lib/schools.js';
 
 // Helper for date filtering
 const getDateFilter = (from, to) => {
@@ -39,7 +40,7 @@ export const getAudienceOverview = async (req, res) => {
     EDUCATION_TYPES.forEach(t => {
       byEducation[t] = 0;
     });
-    const bySchool = Object.create(null);
+    const schoolCounts = new Map();
     let withSchool = 0;
     const byGradYear = {};
     const byPackage = { premium: 0, luksus: 0, standard: 0, basic: 0 };
@@ -49,10 +50,13 @@ export const getAudienceOverview = async (req, res) => {
         byEducation[v.educationType]++;
       }
       // A school profile alone is not engagement: require recorded visitor data.
-      const school = v.school?.trim();
+      const school = normalizeSchoolName(v.school);
       const hasActivity = Object.values(v._count).some(count => count > 0);
       if (school && !['unknown', 'unknown school', '-', '—'].includes(school.toLowerCase()) && hasActivity) {
-        bySchool[school] = (bySchool[school] || 0) + 1;
+        const key = getSchoolAggregationKey(school);
+        const entry = schoolCounts.get(key) || { name: school, count: 0 };
+        entry.count++;
+        schoolCounts.set(key, entry);
         withSchool++;
       }
       if (v.graduationYear) byGradYear[v.graduationYear] = (byGradYear[v.graduationYear] || 0) + 1;
@@ -68,6 +72,11 @@ export const getAudienceOverview = async (req, res) => {
       withGradYear: visitors.filter(v => v.graduationYear).length,
       withPackage: visitors.filter(v => v.packagePreference).length,
     };
+
+    const bySchool = Object.create(null);
+    for (const { name, count } of schoolCounts.values()) {
+      bySchool[name] = (bySchool[name] || 0) + count;
+    }
 
     res.json({ byEducation, bySchool, byGradYear, byPackage, totals });
   } catch (error) {
