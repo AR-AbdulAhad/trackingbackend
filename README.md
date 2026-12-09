@@ -24,6 +24,13 @@ account connection is needed. Grant the service account's
 `GA4_PROPERTY_ID` must match the property where that service account was granted access;
 configuring credentials alone does not grant property access.
 
+## School names
+
+The canonical school list is stored in `data/schools.json` and was imported from
+`Skolenavne.xlsx`. Incoming visitor, order, and event school names are matched to
+that list where possible. Audience reporting merges spelling, punctuation, and
+spacing variants into one school count.
+
 ## Scripts
 - `npm run dev`: Starts the server in development mode using `tsx`.
 

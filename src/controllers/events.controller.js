@@ -3,6 +3,7 @@ import { io } from '../index.js';
 import { sendMetaEvent } from '../lib/metaCapi.js';
 import { sendGA4Event } from '../lib/ga4.js';
 import { normalizePackageType, normalizeEducationType, DEFAULT_CONFIGURATOR_STEPS, normalizeStepName, hashValue, sanitizeBigInt } from '../lib/constants.js';
+import { normalizeSchoolName } from '../lib/schools.js';
 
 export const processTrackEvent = async (data = {}, context = {}) => {
   const { visitorId, eventName, eventParams, sourceApp } = data;
@@ -150,7 +151,7 @@ export const processTrackEvent = async (data = {}, context = {}) => {
 
   const rawSchool = eventParams?.school || eventParams?.schoolName || eventParams?.Skolenavn;
   if (rawSchool && typeof rawSchool === 'string' && rawSchool.trim()) {
-    visitorUpdate.school = rawSchool.trim();
+    visitorUpdate.school = normalizeSchoolName(rawSchool);
   }
 
   const rawName = eventParams?.name || eventParams?.customerName ||
