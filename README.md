@@ -15,8 +15,11 @@ Configure `GA4_PROPERTY_ID`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
 and `FRONTEND_URL` in the backend environment. The redirect URI must also be registered
 in the Google OAuth client.
 
-The backend uses `ga-credentials.json` automatically for dashboard API requests, so no
-interactive Google account connection is needed. Grant the service account's
+For dashboard API requests, the backend accepts the service-account JSON in
+`GOOGLE_CREDENTIALS_JSON` or reads `ga-credentials.json` from the backend directory.
+The environment variable takes precedence, so it can be used in local `.env` files and
+deployment secrets without storing the key file on the server. No interactive Google
+account connection is needed. Grant the service account's
 `client_email` at least Viewer access in GA4 Admin → Property access management. The
 `GA4_PROPERTY_ID` must match the property where that service account was granted access;
 configuring credentials alone does not grant property access.
