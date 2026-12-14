@@ -6,7 +6,7 @@ import { normalizePackageType, normalizeEducationType, DEFAULT_CONFIGURATOR_STEP
 import { normalizeSchoolName } from '../lib/schools.js';
 
 export const processTrackEvent = async (data = {}, context = {}) => {
-  const { visitorId, eventName, eventParams, sourceApp } = data;
+  const { visitorId, eventName, eventParams, sourceApp, frontendGa4MeasurementIds = [] } = data;
 
   if (!visitorId || !eventName || !sourceApp) {
     throw new Error('visitorId, eventName, and sourceApp are required');
@@ -128,8 +128,8 @@ export const processTrackEvent = async (data = {}, context = {}) => {
   });
 
   // Sync visitor attributes if provided in eventParams
-  const pkg = normalizePackageType(eventParams?.package || eventParams?.packageType || eventParams?.packageName || eventParams?.pakke || eventParams?.packagePreference);
-  const edu = normalizeEducationType(eventParams?.educationType || eventParams?.program);
+  const pkg = normalizePackageType(eventParams?.cap_package || eventParams?.package || eventParams?.packageType || eventParams?.packageName || eventParams?.pakke || eventParams?.packagePreference);
+  const edu = normalizeEducationType(eventParams?.education_type || eventParams?.educationType || eventParams?.program);
   
   const visitorUpdate = {};
   if (pkg) visitorUpdate.packagePreference = pkg;
@@ -293,7 +293,12 @@ export const processTrackEvent = async (data = {}, context = {}) => {
       const userAgent = context.userAgent;
       
       sendMetaEvent(eventName, visitorId, eventParams, clientIp, userAgent).catch(console.error);
-      sendGA4Event(eventName, visitorId, eventParams).catch(console.error);
+      const backendMeasurementId = process.env.GA4_MEASUREMENT_ID;
+      const frontendAlreadySendsToBackendProperty = Array.isArray(frontendGa4MeasurementIds)
+        && frontendGa4MeasurementIds.includes(backendMeasurementId);
+      if (!frontendAlreadySendsToBackendProperty) {
+        sendGA4Event(eventName, visitorId, eventParams).catch(console.error);
+      }
     }
   }
 
