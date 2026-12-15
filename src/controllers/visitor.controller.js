@@ -1,5 +1,6 @@
 import { saveTrackedOrder, uniqueOrders } from '../lib/orders.js';
 import { buildJourneys } from '../lib/journeys.js';
+import { countVisitIfNew } from '../lib/visits.js';
 import crypto from 'crypto';
 import { prisma } from '../lib/prisma.js';
 import { io } from '../index.js';
@@ -153,6 +154,9 @@ export const processIdentifyVisitor = async (data = {}) => {
 
   if (newSession && !isEffectivelyNew) {
     updatedData.visitCount = { increment: 1 };
+  } else if (!isEffectivelyNew) {
+    // Clients without the newSession flag: count a visit after 30 minutes of inactivity.
+    await countVisitIfNew(prisma, visitorId);
   }
 
   if (!isEffectivelyNew) {
