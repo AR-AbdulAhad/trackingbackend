@@ -17,6 +17,9 @@ export async function saveTrackedOrder(db, input) {
   const aliases = [{ transactionId }];
   if (orderRef) aliases.push({ orderRef }, { transactionId: orderRef });
   if (sourceOrderId) aliases.push({ sourceOrderId });
+  // Older success pages recorded the payment session ID (e.g. Flatpay checkout UUID) as orderRef.
+  const paymentRef = text(input.paymentRef);
+  if (paymentRef) aliases.push({ orderRef: paymentRef }, { transactionId: `${input.configurator}:ref:${paymentRef}` });
   const legacy = await db.order.findFirst({ where: { configurator: input.configurator, OR: aliases }, orderBy: { id: 'asc' } });
   if (legacy && legacy.transactionId !== transactionId) {
     try { await db.order.update({ where: { id: legacy.id }, data: { transactionId } }); }
@@ -67,4 +70,25 @@ export function uniqueOrders(orders = []) {
     if (!current || score(order) > score(current) || (score(order) === score(current) && new Date(order.updatedAt || order.createdAt || 0) > new Date(current.updatedAt || current.createdAt || 0))) result.set(key, order);
   });
   return [...result.values()];
+}
+
+// Attach the customer-facing order number to rows recorded under a payment session ID.
+export async function attachOrderNumbers(db, items = [], { dryRun = false } = {}) {
+  let matched = 0, updated = 0, unmatched = 0;
+  for (const item of items) {
+    const paymentRef = text(item?.paymentRef);
+    const orderNumber = text(item?.orderNumber);
+    if (!paymentRef || !orderNumber || paymentRef === orderNumber) { unmatched++; continue; }
+    const rows = await db.order.findMany({ where: { OR: [{ orderRef: paymentRef }, { transactionId: { endsWith: `:ref:${paymentRef}` } }] }, select: { id: true, sourceOrderNumber: true } });
+    if (!rows.length) { unmatched++; continue; }
+    matched++;
+    const pending = rows.filter(row => row.sourceOrderNumber !== orderNumber);
+    if (!pending.length || dryRun) continue;
+    const result = await db.order.updateMany({ where: { id: { in: pending.map(row => row.id) } }, data: {
+      sourceOrderNumber: orderNumber,
+      ...(text(item.orderId) ? { sourceOrderId: text(item.orderId) } : {}),
+    } });
+    updated += result.count;
+  }
+  return { matched, updated, unmatched, dryRun };
 }

@@ -1,4 +1,5 @@
 import { saveTrackedOrder } from '../lib/orders.js';
+import { countVisitIfNew } from '../lib/visits.js';
 import { prisma } from '../lib/prisma.js';
 import { io } from '../index.js';
 import { sendMetaEvent } from '../lib/metaCapi.js';
@@ -50,6 +51,9 @@ export const processTrackEvent = async (data = {}, context = {}) => {
       throw upsertError;
     }
   }
+
+  // The live configurator does not send newSession, so visits are counted from inactivity gaps.
+  await countVisitIfNew(prisma, visitorId).catch(err => console.warn('[Events] visit count failed:', err.message));
 
   // Prepare enriched event parameters
   let finalEventParams = eventParams || {};
@@ -278,6 +282,7 @@ export const processTrackEvent = async (data = {}, context = {}) => {
         visitorId, configurator, status: targetStatus, orderRef,
         sourceOrderId: context.confirmedPayment ? eventParams.order_id : undefined,
         sourceOrderNumber: context.confirmedPayment ? eventParams.order_number : undefined,
+        paymentRef: context.confirmedPayment ? eventParams.payment_ref : undefined,
         value: eventParams.value, currency: eventParams.currency,
         packageType: normalizePackageType(eventParams.cap_package || eventParams.package),
       });

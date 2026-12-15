@@ -36,3 +36,18 @@ test('concurrent purchase deliveries use one database unique key across visitor 
   assert.equal([...rows.values()][0].status, 'purchased');
   assert.equal([...rows.values()][0].value, 656);
 });
+
+test('payment session ref rows get the customer order number; confirmed sync adopts the same row', async () => {
+  const { attachOrderNumbers } = await import('../src/lib/orders.js');
+  const rows = [{ id: 1, configurator: 'gradcap', orderRef: 'a95aad03-d03b-4a6a-a8ce-c0d7d7b713d1', transactionId: 'gradcap:ref:a95aad03-d03b-4a6a-a8ce-c0d7d7b713d1', status: 'purchased', sourceOrderNumber: null }];
+  const db = { order: {
+    findMany: async ({ where }) => rows.filter(r => where.OR.some(c => (c.orderRef && r.orderRef === c.orderRef) || (c.transactionId && r.transactionId.endsWith(c.transactionId.endsWith)))),
+    updateMany: async ({ where, data }) => { let count = 0; rows.forEach(r => { if (where.id.in.includes(r.id)) { Object.assign(r, data); count++; } }); return { count }; },
+  } };
+  assert.deepEqual(await attachOrderNumbers(db, [{ paymentRef: rows[0].orderRef, orderNumber: 'CAP-1765' }], { dryRun: true }), { matched: 1, updated: 0, unmatched: 0, dryRun: true });
+  assert.equal(rows[0].sourceOrderNumber, null);
+  const result = await attachOrderNumbers(db, [{ paymentRef: rows[0].orderRef, orderNumber: 'CAP-1765', orderId: '42' }, { paymentRef: 'missing', orderNumber: 'CAP-9' }]);
+  assert.deepEqual(result, { matched: 1, updated: 1, unmatched: 1, dryRun: false });
+  assert.equal(rows[0].sourceOrderNumber, 'CAP-1765');
+  assert.equal(rows[0].sourceOrderId, '42');
+});

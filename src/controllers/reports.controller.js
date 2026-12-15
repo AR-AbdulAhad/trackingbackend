@@ -1,19 +1,33 @@
 import { uniqueOrders } from '../lib/orders.js';
 import { prisma } from '../lib/prisma.js';
-import { normalizeEducationType, EDUCATION_TYPES } from '../lib/constants.js';
+import { normalizeEducationType, normalizePackageType, EDUCATION_TYPES } from '../lib/constants.js';
 import { getSchoolAggregationKey, normalizeSchoolName } from '../lib/schools.js';
 
+// Dates picked in the dashboard are Danish calendar days (same as the GA4 property), not UTC days.
+const DK_ZONE = 'Europe/Copenhagen';
+const zoneOffsetMs = (instant) => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: DK_ZONE, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(new Date(instant)).map(p => [p.type, p.value]));
+  return Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second) - instant;
+};
+// UTC instant of 00:00 Danish time on the given YYYY-MM-DD (+ dayOffset days).
+export const danishMidnight = (ymd, dayOffset = 0) => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const wall = Date.UTC(y, m - 1, d + dayOffset);
+  const first = wall - zoneOffsetMs(wall);
+  return new Date(wall - zoneOffsetMs(first));
+};
+const isDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+
 // Helper for date filtering
-const getDateFilter = (from, to) => {
+export const getDateFilter = (from, to) => {
   if (!from && !to) return {};
   const filter = {};
-  if (from) filter.gte = new Date(from);
+  if (from) filter.gte = isDay(from) ? danishMidnight(from) : new Date(from);
   if (to) {
-    const toDate = new Date(to);
-    if (typeof to === 'string' && to.length === 10 && !to.includes('T')) {
-      toDate.setUTCHours(23, 59, 59, 999);
-    }
-    filter.lte = toDate;
+    if (isDay(to)) filter.lt = danishMidnight(to, 1); // whole Danish day included
+    else filter.lte = new Date(to);
   }
   return filter;
 };
@@ -355,6 +369,8 @@ export const getEntryRate = async (req, res) => {
   }
 };
 
+const copenhagenDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit' });
+
 export const getAudienceGrowth = async (req, res) => {
   try {
     const { from, to } = req.query;
@@ -370,7 +386,8 @@ export const getAudienceGrowth = async (req, res) => {
 
     const trendMap = new Map();
     visitors.forEach(v => {
-      const date = v.firstVisitAt.toISOString().split('T')[0];
+      // Bucket by the Danish calendar day, not UTC (a 00:30 visit belongs to that Danish day).
+      const date = copenhagenDay.format(v.firstVisitAt);
       if (!trendMap.has(date)) {
         const initial = { date, Premium: 0, Luksus: 0, Standard: 0, Basic: 0 };
         EDUCATION_TYPES.forEach(t => {
@@ -449,8 +466,10 @@ export const getExecutiveSummary = async (req, res) => {
 
 export const getVisitors = async (req, res) => {
   try {
-    const { page = 1, limit = 20, search = '', educationType = '' } = req.query;
-    const skip = (Number(page) - 1) * Number(limit);
+    const { search = '', educationType = '', packageType = '', purchased = '' } = req.query;
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+    const skip = (page - 1) * limit;
 
     const where = {};
     if (educationType) {
@@ -459,10 +478,22 @@ export const getVisitors = async (req, res) => {
         where.educationType = normalized;
       }
     }
-    if (search) {
+    if (packageType) {
+      if (packageType === 'none') where.packagePreference = null;
+      else {
+        const normalized = normalizePackageType(packageType);
+        if (normalized) where.packagePreference = normalized;
+      }
+    }
+    if (purchased === 'yes') where.orders = { some: { status: 'purchased' } };
+    if (purchased === 'no') where.orders = { none: { status: 'purchased' } };
+    const term = String(search).trim();
+    if (term) {
       where.OR = [
-        { school: { contains: search } },
-        { visitorId: { contains: search } },
+        { school: { contains: term } },
+        { visitorId: { contains: term } },
+        { name: { contains: term } },
+        { email: { contains: term } },
       ];
     }
 
@@ -470,7 +501,7 @@ export const getVisitors = async (req, res) => {
       prisma.visitor.findMany({
         where,
         skip,
-        take: Number(limit),
+        take: limit,
         orderBy: { lastVisitAt: 'desc' },
         include: {
           orders: {
@@ -508,8 +539,9 @@ export const getVisitors = async (req, res) => {
     res.json({
       visitors: safeVisitors,
       total,
-      page: Number(page),
-      pages: Math.ceil(total / Number(limit)),
+      page,
+      limit,
+      pages: Math.max(1, Math.ceil(total / limit)),
     });
   } catch (error) {
     console.error(error);

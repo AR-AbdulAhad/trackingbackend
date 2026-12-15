@@ -11,11 +11,14 @@ import reportRoutes from './routes/reports.js';
 import recordingRoutes from './routes/recordings.js';
 import userRoutes from './routes/users.js';
 import gaRoutes from './routes/ga.js';
-import './cron.js';
 
 import { setupSocketHandlers } from './lib/socketHandler.js';
 
 dotenv.config();
+
+// Background jobs write to the database; DISABLE_CRON=true keeps local runs read-only for them.
+if (process.env.DISABLE_CRON !== 'true') await import('./cron.js');
+else console.log('[cron] disabled by DISABLE_CRON=true');
 
 const app = express();
 const httpServer = createServer(app);
