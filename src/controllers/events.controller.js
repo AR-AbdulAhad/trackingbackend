@@ -1,5 +1,5 @@
 import { saveTrackedOrder } from '../lib/orders.js';
-import { countVisitIfNew } from '../lib/visits.js';
+import { countVisitIfNew, isServerSentEvent } from '../lib/visits.js';
 import { prisma } from '../lib/prisma.js';
 import { io } from '../index.js';
 import { sendMetaEvent } from '../lib/metaCapi.js';
@@ -52,8 +52,10 @@ export const processTrackEvent = async (data = {}, context = {}) => {
     }
   }
 
-  // The live configurator does not send newSession, so visits are counted from inactivity gaps.
-  await countVisitIfNew(prisma, visitorId).catch(err => console.warn('[Events] visit count failed:', err.message));
+  // Server-sent events (confirmed purchase from the payment backend) are not customer visits.
+  const serverSent = isServerSentEvent(analyticsOwner, context);
+  // Visits are counted from 30-minute inactivity gaps in the customer's own browser activity.
+  if (!serverSent) await countVisitIfNew(prisma, visitorId).catch(err => console.warn('[Events] visit count failed:', err.message));
 
   // Prepare enriched event parameters
   let finalEventParams = eventParams || {};
@@ -199,7 +201,7 @@ export const processTrackEvent = async (data = {}, context = {}) => {
         where: { visitorId },
         data: {
           ...visitorUpdate,
-          lastVisitAt: new Date(),
+          ...(serverSent ? {} : { lastVisitAt: new Date() }),
         }
       });
       if (updatedVisitor) {
