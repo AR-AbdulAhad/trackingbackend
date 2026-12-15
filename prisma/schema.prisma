@@ -143,6 +143,8 @@ model Order {
   currency      String        @default("DKK") @db.Char(3)
   packageType   PackageType?
   transactionId String? @unique @db.VarChar(191)
+  sourceOrderId String? @db.VarChar(191)
+  sourceOrderNumber String? @db.VarChar(191)
   orderRef      String?
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
