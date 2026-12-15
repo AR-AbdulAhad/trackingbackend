@@ -152,10 +152,9 @@ export const processIdentifyVisitor = async (data = {}) => {
   if (packagePreference !== undefined) updatedData.packagePreference = packagePreference;
   if (productInterest !== undefined) updatedData.productInterest = productInterest;
 
-  if (newSession && !isEffectivelyNew) {
-    updatedData.visitCount = { increment: 1 };
-  } else if (!isEffectivelyNew) {
-    // Clients without the newSession flag: count a visit after 30 minutes of inactivity.
+  // A visit is counted only after 30 minutes of inactivity. newSession is not trusted on its
+  // own: every new tab/sessionStorage sends it, which counted one visit per tab.
+  if (!isEffectivelyNew) {
     await countVisitIfNew(prisma, visitorId);
   }
 
@@ -294,10 +293,8 @@ export const processVisitorOrderData = async (data = {}) => {
       }
     });
   } else {
-    // Update existing visitor data
-    const updatePayload = {
-      lastVisitAt: new Date(),
-    };
+    // Update existing visitor data. A server order sync is not a visit, so lastVisitAt is untouched.
+    const updatePayload = {};
     if (name !== undefined) updatePayload.name = name;
     if (email !== undefined) updatePayload.email = email;
     if (phone !== undefined) updatePayload.phone = phone;

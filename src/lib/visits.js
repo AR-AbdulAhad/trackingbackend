@@ -10,3 +10,9 @@ export async function countVisitIfNew(db, visitorId, now = new Date()) {
   });
   return result.count > 0;
 }
+
+// Events delivered by our own servers (e.g. the payment backend's confirmed purchase) must not
+// count as a visit or move lastVisitAt: the customer was not on the site at that moment.
+export function isServerSentEvent(analyticsOwner, context = {}) {
+  return Boolean(context.confirmedPayment) || analyticsOwner === 'payment_backend';
+}
