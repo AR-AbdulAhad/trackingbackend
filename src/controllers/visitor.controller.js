@@ -1,4 +1,5 @@
 import { saveTrackedOrder, uniqueOrders } from '../lib/orders.js';
+import { buildJourneys } from '../lib/journeys.js';
 import crypto from 'crypto';
 import { prisma } from '../lib/prisma.js';
 import { io } from '../index.js';
@@ -460,7 +461,17 @@ export const getVisitor = async (req, res) => {
       return res.status(404).json({ error: 'Visitor not found' });
     }
 
-    const sanitized = sanitizeBigInt({ ...visitor, orders: uniqueOrders(visitor.orders) });
+    // Every tracked event (append-only), so each plan/category the visitor explored stays on record.
+    const occurrences = await prisma.eventOccurrence.findMany({
+      where: { visitorId },
+      orderBy: { createdAt: 'asc' },
+      take: 5000,
+      select: { eventId: true, eventName: true, sourceApp: true, designId: true, eventParams: true, createdAt: true },
+    });
+
+    const dedupedOrders = uniqueOrders(visitor.orders).sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+    const sanitized = sanitizeBigInt({ ...visitor, orders: dedupedOrders });
+    const journeys = buildJourneys(occurrences, sanitized.orders);
 
     // --- Build ordered events object ---
     // Map raw events by eventName first
@@ -558,6 +569,7 @@ export const getVisitor = async (req, res) => {
       events: orderedEvents,
       stepTracking,
       missedSteps,
+      journeys,
     };
 
     res.status(200).json(result);
