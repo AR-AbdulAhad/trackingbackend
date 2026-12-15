@@ -36,6 +36,7 @@ model Visitor {
 }
 
 enum EducationType {
+  GUX
   STX
   HHX
   HTX
@@ -141,6 +142,7 @@ model Order {
   value         Decimal?      @db.Decimal(10, 2)
   currency      String        @default("DKK") @db.Char(3)
   packageType   PackageType?
+  transactionId String? @unique @db.VarChar(191)
   orderRef      String?
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
@@ -185,4 +187,18 @@ model SessionRecording {
   createdAt DateTime @default(now())
 
   @@index([visitorId])
+}
+
+// Append-only event evidence. Event above remains the legacy dashboard snapshot.
+model EventOccurrence {
+  eventId     String   @id @db.VarChar(100)
+  visitorId   String   @db.VarChar(36)
+  eventName   String   @db.VarChar(100)
+  sourceApp   String   @db.VarChar(50)
+  designId    String?  @db.VarChar(36)
+  eventParams Json
+  processed   Boolean @default(false)
+  createdAt   DateTime @default(now())
+  @@index([designId, createdAt])
+  @@index([eventName, createdAt])
 }

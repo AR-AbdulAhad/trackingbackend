@@ -6,10 +6,29 @@ import { normalizePackageType, normalizeEducationType, DEFAULT_CONFIGURATOR_STEP
 import { normalizeSchoolName } from '../lib/schools.js';
 
 export const processTrackEvent = async (data = {}, context = {}) => {
-  const { visitorId, eventName, eventParams, sourceApp, frontendGa4MeasurementIds = [] } = data;
+  const { visitorId, eventName: incomingName, eventParams = {}, sourceApp, analyticsOwner, consent } = data;
+  const eventName = ({ begin_checkout: 'checkout_started' })[incomingName] || incomingName;
+  // A public browser event must never become evidence of a paid cap order.
+  if (sourceApp === 'gradcap_configurator' && ['purchase', 'purchase_completed'].includes(eventName) && !context.confirmedPayment) {
+    throw new Error('Server-confirmed payment required');
+  }
 
   if (!visitorId || !eventName || !sourceApp) {
     throw new Error('visitorId, eventName, and sourceApp are required');
+  }
+
+  // Preserve every event for per-design investigation; replays keep the same event_id.
+  if (eventParams.event_id) {
+    try {
+      await prisma.eventOccurrence.create({ data: {
+        eventId: String(eventParams.event_id), visitorId, eventName: incomingName, sourceApp,
+        designId: eventParams.design_id || null, eventParams,
+      } });
+    } catch (error) {
+      if (error.code !== 'P2002') throw error;
+      const receipt = await prisma.eventOccurrence.findUnique({ where: { eventId: String(eventParams.event_id) } });
+      if (receipt?.processed) return { success: true, duplicate: true };
+    }
   }
 
   // 0. Ensure visitor exists to prevent foreign key constraint violations
@@ -42,7 +61,8 @@ export const processTrackEvent = async (data = {}, context = {}) => {
       },
     });
 
-    const oldParams = existingStepEvent?.eventParams || {};
+    const previousParams = existingStepEvent?.eventParams || {};
+    const oldParams = eventParams.design_id && previousParams.design_id !== eventParams.design_id ? {} : previousParams;
     const oldVisited = Array.isArray(oldParams.visited_steps) ? oldParams.visited_steps : [];
     const newVisited = Array.isArray(eventParams?.visited_steps) ? eventParams.visited_steps : [];
     const currentStep = eventParams?.step_name ? [eventParams.step_name] : [];
@@ -251,7 +271,10 @@ export const processTrackEvent = async (data = {}, context = {}) => {
     const orderRef = eventParams?.order_ref || eventParams?.transaction_id || null;
 
     let existingOrder = null;
-    if (orderRef) {
+    if (context.confirmedPayment && orderRef) {
+      existingOrder = await prisma.order.findUnique({ where: { transactionId: String(orderRef) } });
+    }
+    if (orderRef && !existingOrder) {
       existingOrder = await prisma.order.findFirst({
         where: {
           visitorId,
@@ -270,8 +293,13 @@ export const processTrackEvent = async (data = {}, context = {}) => {
           status: targetStatus,
           value: eventParams?.value !== undefined && eventParams?.value !== null ? eventParams.value : existingOrder.value,
           currency: eventParams?.currency || existingOrder.currency,
-          packageType: normalizePackageType(eventParams?.package || eventParams?.packageType || eventParams?.packageName || eventParams?.pakke) || existingOrder.packageType,
+          packageType: normalizePackageType(eventParams?.cap_package || eventParams?.package || eventParams?.packageType || eventParams?.packageName || eventParams?.pakke) || existingOrder.packageType,
         }
+      });
+    } else if (context.confirmedPayment && orderRef) {
+      await prisma.order.upsert({
+        where: { transactionId: String(orderRef) }, update: {},
+        create: { transactionId: String(orderRef), visitorId, configurator, status: 'purchased', value: eventParams.value, currency: eventParams.currency, orderRef: String(orderRef), packageType: normalizePackageType(eventParams.cap_package) },
       });
     } else {
       await prisma.order.create({
@@ -281,24 +309,19 @@ export const processTrackEvent = async (data = {}, context = {}) => {
           status: targetStatus,
           value: eventParams?.value || null,
           currency: eventParams?.currency || 'DKK',
-          packageType: normalizePackageType(eventParams?.package || eventParams?.packageType || eventParams?.packageName || eventParams?.pakke),
+          packageType: normalizePackageType(eventParams?.cap_package || eventParams?.package || eventParams?.packageType || eventParams?.packageName || eventParams?.pakke),
           orderRef: orderRef ? String(orderRef) : null,
         }
       });
     }
 
     // Fire and forget Meta CAPI + GA4 only for new purchases or state changes
-    if (!isAlreadyPurchased) {
+    if (!isAlreadyPurchased && analyticsOwner !== 'browser' && analyticsOwner !== 'payment_backend' && consent?.analytics_storage === 'granted') {
       const clientIp = context.clientIp;
       const userAgent = context.userAgent;
       
-      sendMetaEvent(eventName, visitorId, eventParams, clientIp, userAgent).catch(console.error);
-      const backendMeasurementId = process.env.GA4_MEASUREMENT_ID;
-      const frontendAlreadySendsToBackendProperty = Array.isArray(frontendGa4MeasurementIds)
-        && frontendGa4MeasurementIds.includes(backendMeasurementId);
-      if (!frontendAlreadySendsToBackendProperty) {
-        sendGA4Event(eventName, visitorId, eventParams).catch(console.error);
-      }
+      if (consent?.ad_storage === 'granted') sendMetaEvent(eventName, visitorId, eventParams, clientIp, userAgent).catch(console.error);
+      sendGA4Event(eventName, visitorId, eventParams).catch(console.error);
     }
   }
 
@@ -342,6 +365,7 @@ export const processTrackEvent = async (data = {}, context = {}) => {
     console.warn('Failed to emit real-time event on io:', emitErr.message);
   }
 
+  if (eventParams.event_id) await prisma.eventOccurrence.update({ where: { eventId: String(eventParams.event_id) }, data: { processed: true } });
   return { success: true, finalEventParams };
 };
 

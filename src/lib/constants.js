@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 export const EDUCATION_TYPES = [
   'STX',
+  'GUX',
   'HTX',
   'HHX',
   'HF',
@@ -19,6 +20,7 @@ export const EDUCATION_TYPES = [
 
 export const EDUCATION_ALIASES = {
   STX: ['STX'],
+  GUX: ['GUX'],
   HTX: ['HTX'],
   HHX: ['HHX'],
   HF: ['HF'],
@@ -68,7 +70,7 @@ export const normalizePackageType = (val) => {
   const clean = val.trim().toLowerCase().replace(/[\s\-_]+/g, '');
 
   if (clean.includes('premium')) return 'premium';
-  if (clean.includes('luksus')) return 'luksus';
+  if (clean.includes('luksus') || clean.includes('luxury')) return 'luksus';
   if (clean.includes('standard')) return 'standard';
   if (clean.includes('basic') || clean.includes('basichue')) return 'basic';
 
