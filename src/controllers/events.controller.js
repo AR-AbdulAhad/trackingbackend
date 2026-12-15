@@ -188,7 +188,8 @@ export const processTrackEvent = async (data = {}, context = {}) => {
     if (!isNaN(gy)) visitorUpdate.graduationYear = gy;
   }
 
-  if (Object.keys(visitorUpdate).length > 0) {
+  // Always bump lastVisitAt so "Last Active" and list ordering follow live activity.
+  {
     try {
       const updatedVisitor = await prisma.visitor.update({
         where: { visitorId },
@@ -198,7 +199,7 @@ export const processTrackEvent = async (data = {}, context = {}) => {
         }
       });
       if (updatedVisitor) {
-        io.emit('visitor:identified', sanitizeBigInt(updatedVisitor));
+        if (Object.keys(visitorUpdate).length > 0) io.emit('visitor:identified', sanitizeBigInt(updatedVisitor));
         io.emit('visitor:updated', sanitizeBigInt(updatedVisitor));
       }
     } catch (err) {

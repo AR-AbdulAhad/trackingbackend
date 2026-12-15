@@ -1,4 +1,5 @@
 import { prisma } from '../lib/prisma.js';
+import { io } from '../index.js';
 import fs from 'fs/promises';
 import path from 'path';
 
@@ -49,6 +50,8 @@ export const createRecording = async (req, res) => {
       
       // Save initial events to File System
       await fs.writeFile(path.join(RECORDINGS_DIR, `${recId}.json`), JSON.stringify(events));
+      // Only new recordings are announced; chunk appends would flood the dashboard.
+      try { io.emit('recording:saved', { visitorId, recordingId: recId }); } catch { /* socket is optional */ }
     } else {
       // Update existing recording
       const filePath = path.join(RECORDINGS_DIR, `${recId}.json`);
