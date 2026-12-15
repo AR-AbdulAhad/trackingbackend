@@ -1,3 +1,4 @@
+import { uniqueOrders } from '../lib/orders.js';
 import { prisma } from '../lib/prisma.js';
 import { normalizeEducationType, EDUCATION_TYPES } from '../lib/constants.js';
 import { getSchoolAggregationKey, normalizeSchoolName } from '../lib/schools.js';
@@ -103,14 +104,14 @@ export const getConfiguratorFunnel = async (req, res) => {
       if (funnel[p.milestone] !== undefined) funnel[p.milestone]++;
     });
 
-    const orders = await prisma.order.count({
+    const orders = await prisma.order.findMany({
       where: {
         configurator,
         status: 'purchased',
         ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {})
       }
     });
-    funnel.purchased = orders;
+    funnel.purchased = uniqueOrders(orders).length;
 
     res.json(funnel);
   } catch (error) {
@@ -406,23 +407,12 @@ export const getExecutiveSummary = async (req, res) => {
     } : {};
 
     const totalVisitors = await prisma.visitor.count({ where: whereVisitor });
-    const totalConversions = await prisma.order.count({
-      where: {
-        status: 'purchased',
-        ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {})
-      }
-    });
+    const purchasedOrders = uniqueOrders(await prisma.order.findMany({
+      where: { status: 'purchased', ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {}) },
+    }));
+    const totalConversions = purchasedOrders.length;
     const overallConversionRate = totalVisitors > 0 ? (totalConversions / totalVisitors) * 100 : 0;
-
-    // Revenue
-    const revenueAgg = await prisma.order.aggregate({
-      _sum: { value: true },
-      where: {
-        status: 'purchased',
-        ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {})
-      }
-    });
-    const totalRevenue = Number(revenueAgg._sum.value || 0);
+    const totalRevenue = purchasedOrders.reduce((sum, order) => sum + Number(order.value || 0), 0);
 
     const visitors = await prisma.visitor.findMany({ where: whereVisitor });
     const eduCounts = {};
@@ -485,7 +475,7 @@ export const getVisitors = async (req, res) => {
         include: {
           orders: {
             where: { status: 'purchased' },
-            select: { id: true, value: true, currency: true, status: true, orderRef: true, createdAt: true }
+            select: { id: true, value: true, currency: true, status: true, orderRef: true, transactionId: true, sourceOrderId: true, sourceOrderNumber: true, configurator: true, createdAt: true, updatedAt: true }
           },
           events: {
             where: {
@@ -500,7 +490,7 @@ export const getVisitors = async (req, res) => {
     ]);
 
     const safeVisitors = visitors.map(v => {
-      const ordersList = v.orders || [];
+      const ordersList = uniqueOrders(v.orders || []);
       const crashEvents = v.events || [];
       const totalSpent = ordersList.reduce((sum, o) => sum + (Number(o.value) || 0), 0);
       return {

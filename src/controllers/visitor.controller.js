@@ -1,3 +1,4 @@
+import { saveTrackedOrder, uniqueOrders } from '../lib/orders.js';
 import crypto from 'crypto';
 import { prisma } from '../lib/prisma.js';
 import { io } from '../index.js';
@@ -181,7 +182,7 @@ export const identifyVisitor = async (req, res) => {
     const result = await processIdentifyVisitor(req.body);
     res.status(200).json(result);
   } catch (error) {
-    if (error.message === 'visitorId is required') {
+    if (error.message?.includes('required')) {
       return res.status(400).json({ error: error.message });
     }
     console.error('Error in /identify:', error);
@@ -220,6 +221,7 @@ export const processVisitorOrderData = async (data = {}) => {
     educationType: rawEducationType,
     program: rawProgram,
     orderRef: rawOrderRef,
+    orderId: sourceOrderId,
     orderNumber,
     configurator: rawConfigurator,
     sourceApp: rawSourceApp,
@@ -254,7 +256,8 @@ export const processVisitorOrderData = async (data = {}) => {
   // Normalizations
   const packagePreference = normalizePackageType(rawPackagePreference ?? rawPackage ?? rawPackageName);
   const educationType = normalizeEducationType(rawEducationType ?? rawProgram);
-  const orderRef = (rawOrderRef || orderNumber || `ORDER-${Date.now()}`).trim();
+  const orderRef = String(rawOrderRef || orderNumber || '').trim();
+  if (!orderRef && !sourceOrderId) throw new Error('A stable order reference or source order ID is required');
   const configurator = rawConfigurator || (rawSourceApp === 'studywear_configurator' ? 'studywear' : 'gradcap');
   const currency = (rawCurrency || 'DKK').toUpperCase();
 
@@ -305,41 +308,12 @@ export const processVisitorOrderData = async (data = {}) => {
     });
   }
 
-  // 2. Create or Update Order in database
-  let order;
-  if (orderRef) {
-    order = await prisma.order.findFirst({
-      where: {
-        visitorId: cleanVisitorId,
-        orderRef: String(orderRef)
-      }
-    });
-  }
-
-  if (order) {
-    order = await prisma.order.update({
-      where: { id: order.id },
-      data: {
-        status: 'purchased',
-        value: amount !== undefined && amount !== null ? amount : order.value,
-        currency: currency || order.currency,
-        packageType: packagePreference || order.packageType,
-      }
-    });
-  } else {
-    order = await prisma.order.create({
-      data: {
-        visitorId: cleanVisitorId,
-        configurator,
-        status: 'purchased',
-        value: amount,
-        currency,
-        packageType: packagePreference || null,
-        orderRef: orderRef ? String(orderRef) : null,
-        createdAt: purchaseDate,
-      }
-    });
-  }
+  // Both legacy server integrations and payment webhooks share the same idempotent writer.
+  const { order } = await saveTrackedOrder(prisma, {
+    visitorId: cleanVisitorId, configurator, status: 'purchased', orderRef,
+    sourceOrderId, sourceOrderNumber: orderNumber, value: amount, currency,
+    packageType: packagePreference, createdAt: purchaseDate,
+  });
 
   // 3. Upsert purchase_completed Event
   const stepEvent = await prisma.event.findUnique({
@@ -443,7 +417,7 @@ export const updateVisitorOrderData = async (req, res) => {
     const result = await processVisitorOrderData(req.body);
     res.status(200).json(result);
   } catch (error) {
-    if (error.message === 'visitorId is required') {
+    if (error.message?.includes('required')) {
       return res.status(400).json({ error: error.message });
     }
     console.error('Error in /order-data:', error);
@@ -486,7 +460,7 @@ export const getVisitor = async (req, res) => {
       return res.status(404).json({ error: 'Visitor not found' });
     }
 
-    const sanitized = sanitizeBigInt(visitor);
+    const sanitized = sanitizeBigInt({ ...visitor, orders: uniqueOrders(visitor.orders) });
 
     // --- Build ordered events object ---
     // Map raw events by eventName first
