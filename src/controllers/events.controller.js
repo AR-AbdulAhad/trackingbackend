@@ -2,13 +2,14 @@ import { saveTrackedOrder } from '../lib/orders.js';
 import { countVisitIfNew, isServerSentEvent } from '../lib/visits.js';
 import { prisma } from '../lib/prisma.js';
 import { io } from '../index.js';
-import { sendMetaEvent } from '../lib/metaCapi.js';
+import { sendMetaEvent, isMetaEvent } from '../lib/metaCapi.js';
+import { updateInterestProfile, summarizeInterest } from '../lib/interestProfile.js';
 import { sendGA4Event } from '../lib/ga4.js';
 import { normalizePackageType, normalizeEducationType, DEFAULT_CONFIGURATOR_STEPS, normalizeStepName, hashValue, sanitizeBigInt } from '../lib/constants.js';
 import { normalizeSchoolName } from '../lib/schools.js';
 
 export const processTrackEvent = async (data = {}, context = {}) => {
-  const { visitorId, eventName: incomingName, eventParams = {}, sourceApp, analyticsOwner, consent } = data;
+  const { visitorId, eventName: incomingName, eventParams = {}, sourceApp, analyticsOwner, consent, fbp, fbc, eventSourceUrl } = data;
   const eventName = ({ begin_checkout: 'checkout_started' })[incomingName] || incomingName;
   // A public browser event must never become evidence of a paid cap order.
   if (sourceApp === 'gradcap_configurator' && ['purchase', 'purchase_completed'].includes(eventName) && !context.confirmedPayment) {
@@ -194,6 +195,25 @@ export const processTrackEvent = async (data = {}, context = {}) => {
     if (!isNaN(gy)) visitorUpdate.graduationYear = gy;
   }
 
+  // First-party interest profile: what this visitor keeps looking at, and how far they got.
+  const currentVisitor = await prisma.visitor.findUnique({ where: { visitorId } }).catch(() => null);
+  const interestProfile = updateInterestProfile(currentVisitor?.interestProfile, {
+    eventName, sourceApp, educationType: edu, packageType: pkg,
+    percentage: eventName === 'configurator_step_view' ? finalEventParams.percentage : undefined,
+  });
+  const interest = summarizeInterest(interestProfile);
+  visitorUpdate.interestProfile = interestProfile;
+  visitorUpdate.intentLevel = interest.intent_level;
+  if (interest.product_interest) visitorUpdate.productInterest = interest.product_interest;
+
+  // Browser identifiers let later server-side events (confirmed purchase) match the same person in Meta.
+  if (!serverSent) {
+    if (typeof fbp === 'string' && /^fb\.\d\.\d+\.\d+$/.test(fbp)) visitorUpdate.fbp = fbp;
+    if (typeof fbc === 'string' && /^fb\.\d\.\d+\..{1,200}$/.test(fbc)) visitorUpdate.fbc = fbc;
+    if (context.userAgent) visitorUpdate.lastUserAgent = String(context.userAgent).slice(0, 512);
+    if (context.clientIp) visitorUpdate.lastIp = String(context.clientIp).split(',')[0].trim().slice(0, 64);
+  }
+
   // Always bump lastVisitAt so "Last Active" and list ordering follow live activity.
   {
     try {
@@ -205,7 +225,7 @@ export const processTrackEvent = async (data = {}, context = {}) => {
         }
       });
       if (updatedVisitor) {
-        if (Object.keys(visitorUpdate).length > 0) io.emit('visitor:identified', sanitizeBigInt(updatedVisitor));
+        if (visitorUpdate.email || visitorUpdate.phone || visitorUpdate.name || visitorUpdate.school || visitorUpdate.educationType || visitorUpdate.packagePreference) io.emit('visitor:identified', sanitizeBigInt(updatedVisitor));
         io.emit('visitor:updated', sanitizeBigInt(updatedVisitor));
       }
     } catch (err) {
@@ -291,14 +311,22 @@ export const processTrackEvent = async (data = {}, context = {}) => {
       isAlreadyPurchased = result.alreadyPurchased;
     }
 
-    // Fire and forget Meta CAPI + GA4 only for new purchases or state changes
+    // GA4 is owned by the browser (gtag) and by the payment backend (Measurement Protocol purchase),
+    // so the server only forwards to GA4 for other, server-originated callers.
     if (!isAlreadyPurchased && analyticsOwner !== 'browser' && analyticsOwner !== 'payment_backend' && consent?.analytics_storage === 'granted') {
-      const clientIp = context.clientIp;
-      const userAgent = context.userAgent;
-      
-      if (consent?.ad_storage === 'granted') sendMetaEvent(eventName, visitorId, eventParams, clientIp, userAgent).catch(console.error);
       sendGA4Event(eventName, visitorId, eventParams).catch(console.error);
     }
+  }
+
+  // Meta Conversions API: mirrors the browser Pixel with the same event_id (Meta deduplicates),
+  // and is the only Meta source for the server-confirmed purchase. Marketing consent only.
+  if (isMetaEvent(eventName) && !isAlreadyPurchased && consent?.ad_storage === 'granted') {
+    const visitorForMeta = { ...(currentVisitor || {}), ...visitorUpdate };
+    sendMetaEvent({
+      eventName, eventId: eventParams.event_id, visitorId, params: { ...eventParams, education_type: edu || eventParams.education_type, cap_package: eventParams.cap_package },
+      visitor: visitorForMeta, interest, clientIp: serverSent ? undefined : context.clientIp, userAgent: serverSent ? undefined : context.userAgent,
+      eventSourceUrl: typeof eventSourceUrl === 'string' ? eventSourceUrl.slice(0, 1000) : undefined, fbp, fbc,
+    }).catch(console.error);
   }
 
   // Emit real-time socket events to connected dashboard clients
@@ -342,7 +370,7 @@ export const processTrackEvent = async (data = {}, context = {}) => {
   }
 
   if (eventParams.event_id) await prisma.eventOccurrence.update({ where: { eventId: String(eventParams.event_id) }, data: { processed: true } });
-  return { success: true, finalEventParams };
+  return { success: true, finalEventParams, interest };
 };
 
 export const trackEvent = async (req, res) => {

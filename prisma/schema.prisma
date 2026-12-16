@@ -20,6 +20,14 @@ model Visitor {
   graduationYear     Int?
   packagePreference  PackageType?
   productInterest    ProductInterest?
+  // First-party interest counters (see src/lib/interestProfile.js) and derived intent level.
+  interestProfile    Json?
+  intentLevel        String?   @db.VarChar(16)
+  // Last browser identifiers, reused for server-side Meta CAPI events (e.g. confirmed purchase).
+  fbp                String?   @db.VarChar(255)
+  fbc                String?   @db.VarChar(255)
+  lastUserAgent      String?   @db.VarChar(512)
+  lastIp             String?   @db.VarChar(64)
   visitCount         Int       @default(1)
   firstVisitAt       DateTime
   lastVisitAt        DateTime
