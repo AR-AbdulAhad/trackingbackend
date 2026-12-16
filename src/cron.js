@@ -1,5 +1,6 @@
 import cron from 'node-cron';
 import { prisma } from './lib/prisma.js';
+import { audienceNamesFor } from './lib/interestProfile.js';
 
 // Hourly: audience segmentation job
 cron.schedule('0 * * * *', async () => {
@@ -10,21 +11,19 @@ cron.schedule('0 * * * *', async () => {
         OR: [
           { educationType: { not: null } },
           { packagePreference: { not: null } },
-          { productInterest: { not: null } }
+          { productInterest: { not: null } },
+          { intentLevel: { not: null } }
         ]
       }
     });
 
     for (const v of visitors) {
-      if (v.educationType) {
-        await upsertAudience(v.visitorId, `education_${v.educationType}`);
-      }
-      if (v.packagePreference) {
-        await upsertAudience(v.visitorId, `package_${v.packagePreference}`);
-      }
-      if (v.productInterest) {
-        await upsertAudience(v.visitorId, `interest_${v.productInterest}`);
-      }
+      const names = audienceNamesFor(v);
+      for (const name of names) await upsertAudience(v.visitorId, name);
+      // Intent and abandonment change over time: drop the stale ones (e.g. intent_low after a purchase).
+      await prisma.audienceMembership.deleteMany({
+        where: { visitorId: v.visitorId, audienceName: { notIn: names }, OR: [{ audienceName: { startsWith: 'intent_' } }, { audienceName: { startsWith: 'abandoned_' } }, { audienceName: 'studywear_only' }] },
+      });
     }
   } catch (error) {
     console.error('Error in audience segmentation cron:', error);
