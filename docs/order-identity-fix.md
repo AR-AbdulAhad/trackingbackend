@@ -8,7 +8,7 @@ Changes:
 - Server order-data routes now require the same `PAYMENT_TRACKING_TOKEN` as the confirmed-purchase endpoint. Update any legacy server integration to send `Authorization: Bearer ...`; never put this secret in frontend code.
 - Source order ID (`sourceOrderId`) and source order number (`sourceOrderNumber`) are separate from payment reference and tracking database row ID. The cap backend sends its actual `Order.id` and `Order.orderNumber` to the authenticated tracker.
 - Visitor history, visitor totals, executive revenue/conversions and funnel purchase counts deduplicate known transaction identities on read. Historical records are retained, not deleted. Different unknown orders are not merged just because their prices/timestamps match.
-- Dashboard cards display `Order #<sourceOrderId>`. If the historical mapping is missing they say `Order ID awaiting sync`, rather than pretending a payment UUID or tracker row ID is the actual order ID.
+- Dashboard cards display `Order #<sourceOrderId>`. If the historical mapping is missing they fall back to the payment reference, else the tracker row ID (as before).
 
 Deployment:
 

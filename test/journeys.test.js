@@ -37,3 +37,14 @@ test('paid journeys come first, earliest order first, with the customer order nu
   assert.equal(journeys[0].percentage, 100);
   assert.equal(journeys[1].order.value, 700);
 });
+
+test('designs are grouped by the visit they started in; latest visit matches total visits', () => {
+  const journeys = buildJourneys([
+    ev('a', 'configurator_step_view', 1, { step_name: 'KOKARDE' }),
+    ev('b', 'configurator_step_view', 10, { step_name: 'KOKARDE' }), // same visit (gap < 30 min)
+    ev('c', 'configurator_step_view', 50, { step_name: 'KOKARDE' }), // new visit (gap 40 min)
+    ev('a', 'purchase', 59, { transaction_id: 'X' }), // server purchase is not a visit
+  ], [], 7);
+  const byDesign = Object.fromEntries(journeys.map(j => [j.designId, j.visitNumber]));
+  assert.deepEqual(byDesign, { a: 6, b: 6, c: 7 });
+});

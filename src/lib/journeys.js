@@ -1,4 +1,5 @@
 import { DEFAULT_CONFIGURATOR_STEPS, normalizeStepName, normalizeEducationType, normalizePackageType } from './constants.js';
+import { VISIT_GAP_MS } from './visits.js';
 
 // One journey = one configurator design (design_id). The cap configurator starts a new
 // design_id whenever the visitor switches education/package, so every plan/category a
@@ -19,7 +20,33 @@ function findOrder(orders, params) {
     key === text(order.sourceOrderNumber) || key === text(order.orderRef) || key === text(order.sourceOrderId))) || null;
 }
 
-export function buildJourneys(occurrences = [], orders = []) {
+// Splits the visitor's own browser activity into visits with the same 30-minute rule used for
+// visitCount. Server-sent purchases are not browser activity. Numbering ends at visitCount so the
+// latest visit matches "Total visits"; older visits recorded before event history have no designs.
+export function buildVisits(occurrences = [], visitCount = 0) {
+  const times = occurrences
+    .filter(o => !PURCHASE_EVENTS.has(o.eventName))
+    .map(o => ts(o.createdAt))
+    .sort((a, b) => a - b);
+  const visits = [];
+  for (const t of times) {
+    const last = visits[visits.length - 1];
+    if (last && t - last.lastAt < VISIT_GAP_MS) last.lastAt = t;
+    else visits.push({ startedAt: t, lastAt: t });
+  }
+  const offset = Math.max(0, (Number(visitCount) || 0) - visits.length);
+  return visits.map((v, i) => ({ visitNumber: offset + i + 1, startedAt: new Date(v.startedAt), endedAt: new Date(v.lastAt) }));
+}
+
+const visitFor = (visits, time) => {
+  const t = ts(time);
+  let match = null;
+  for (const v of visits) if (ts(v.startedAt) <= t) match = v;
+  return match;
+};
+
+export function buildJourneys(occurrences = [], orders = [], visitCount = 0) {
+  const visits = buildVisits(occurrences, visitCount);
   const groups = new Map();
   for (const occ of [...occurrences].sort((a, b) => ts(a.createdAt) - ts(b.createdAt))) {
     const params = occ.eventParams && typeof occ.eventParams === 'object' ? occ.eventParams : {};
@@ -65,9 +92,15 @@ export function buildJourneys(occurrences = [], orders = []) {
     const percentage = purchased ? 100 : Math.min(100, Math.round((visited.length / totalSteps) * 100));
     const status = purchased ? 'purchased' : checkoutAt ? 'checkout_started' : completed ? 'completed' : abandoned ? 'abandoned' : 'browsing';
 
+    // A design belongs to the visit in which it was started (its first browser event).
+    const firstBrowserEvent = events.find(e => !PURCHASE_EVENTS.has(e.eventName)) || events[0];
+    const visit = visitFor(visits, firstBrowserEvent.createdAt);
+
     journeys.push({
       designId,
       status,
+      visitNumber: visit?.visitNumber ?? null,
+      visitStartedAt: visit?.startedAt ?? null,
       educationType,
       packageType,
       market,

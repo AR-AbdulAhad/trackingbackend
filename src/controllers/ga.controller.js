@@ -84,23 +84,31 @@ export const disconnectGAController = (req, res) => {
 
 export const getRealtime = async (req, res) => {
   try {
-    // 1. Total Active Users in last 30 minutes
-    const totalReport = await runGARealtimeReport({
-      metrics: [{ name: 'activeUsers' }],
+    // All three realtime queries at once; the total must succeed, the breakdowns may fail on their own.
+    const optional = (label, p) => p.catch((e) => {
+      console.warn(`[GA API Realtime] ${label} breakdown failed:`, e.message);
+      return null;
     });
-    const active30Min = Number(totalReport?.rows?.[0]?.metricValues?.[0]?.value || 0);
-
-    // 2. Per Minute Breakdown (last 30 min)
-    let perMinute = [];
-    try {
-      const minuteReport = await runGARealtimeReport({
+    const [totalReport, minuteReport, countryReport] = await Promise.all([
+      runGARealtimeReport({ metrics: [{ name: 'activeUsers' }] }),
+      optional('Minute', runGARealtimeReport({
         dimensions: [{ name: 'minutesAgo' }],
         metrics: [{ name: 'activeUsers' }],
         orderBys: [{ dimension: { dimensionName: 'minutesAgo' }, desc: false }],
-      });
-      // GA only returns minutes that had traffic — fill all 30 slots, oldest first
+      })),
+      optional('Country', runGARealtimeReport({
+        dimensions: [{ name: 'country' }],
+        metrics: [{ name: 'activeUsers' }],
+        limit: 10,
+      })),
+    ]);
+    const active30Min = Number(totalReport?.rows?.[0]?.metricValues?.[0]?.value || 0);
+
+    // GA only returns minutes that had traffic — fill all 30 slots, oldest first
+    let perMinute = [];
+    if (minuteReport) {
       const byMinute = new Map(
-        (minuteReport?.rows || []).map((row) => [
+        (minuteReport.rows || []).map((row) => [
           Number(row.dimensionValues?.[0]?.value || 0),
           Number(row.metricValues?.[0]?.value || 0),
         ])
@@ -109,25 +117,12 @@ export const getRealtime = async (req, res) => {
         const minuteAgo = 29 - i;
         return { minuteAgo, activeUsers: byMinute.get(minuteAgo) || 0 };
       });
-    } catch (e) {
-      console.warn('[GA API Realtime] Minute breakdown failed:', e.message);
     }
 
-    // 3. Realtime Countries
-    let byCountry = [];
-    try {
-      const countryReport = await runGARealtimeReport({
-        dimensions: [{ name: 'country' }],
-        metrics: [{ name: 'activeUsers' }],
-        limit: 10,
-      });
-      byCountry = (countryReport?.rows || []).map((row) => ({
-        country: row.dimensionValues?.[0]?.value || 'Unknown',
-        activeUsers: Number(row.metricValues?.[0]?.value || 0),
-      }));
-    } catch (e) {
-      console.warn('[GA API Realtime] Country breakdown failed:', e.message);
-    }
+    const byCountry = (countryReport?.rows || []).map((row) => ({
+      country: row.dimensionValues?.[0]?.value || 'Unknown',
+      activeUsers: Number(row.metricValues?.[0]?.value || 0),
+    }));
 
     return res.json({
       active30Min,
