@@ -46,7 +46,8 @@ export const getAudienceOverview = async (req, res) => {
 
     const visitors = await prisma.visitor.findMany({
       where: whereVisitor,
-      include: {
+      select: {
+        educationType: true, school: true, graduationYear: true, packagePreference: true,
         _count: { select: { sessions: true, events: true, orders: true, progress: true } }
       }
     });
@@ -111,19 +112,20 @@ export const getConfiguratorFunnel = async (req, res) => {
     const whereClause = { configurator };
     if (Object.keys(dateFilter).length > 0) whereClause.reachedAt = dateFilter;
 
-    const progress = await prisma.configuratorProgress.findMany({ where: whereClause });
+    const [progress, orders] = await Promise.all([
+      prisma.configuratorProgress.findMany({ where: whereClause, select: { milestone: true } }),
+      prisma.order.findMany({
+        where: {
+          configurator,
+          status: 'purchased',
+          ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {})
+        }
+      }),
+    ]);
 
     const funnel = { started: 0, m25: 0, m50: 0, m75: 0, m100: 0, purchased: 0 };
     progress.forEach(p => {
       if (funnel[p.milestone] !== undefined) funnel[p.milestone]++;
-    });
-
-    const orders = await prisma.order.findMany({
-      where: {
-        configurator,
-        status: 'purchased',
-        ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {})
-      }
     });
     funnel.purchased = uniqueOrders(orders).length;
 
@@ -151,7 +153,8 @@ export const getExitPoints = async (req, res) => {
 
     const progress = await prisma.configuratorProgress.findMany({
       where: whereClause,
-      orderBy: { reachedAt: 'asc' }
+      orderBy: { reachedAt: 'asc' },
+      select: { visitorId: true, milestone: true },
     });
 
     const furthestPerVisitor = {};
@@ -321,15 +324,12 @@ export const getEntryRate = async (req, res) => {
       whereProgressStudywear.reachedAt = dateFilter;
     }
 
-    const [gradcapStarted, studywearStarted] = await Promise.all([
-      prisma.configuratorProgress.count({ where: whereProgressGradcap }),
-      prisma.configuratorProgress.count({ where: whereProgressStudywear }),
-    ]);
-
     const whereVisitorDate = Object.keys(dateFilter).length > 0 ? { firstVisitAt: dateFilter } : {};
     const whereSessionDate = Object.keys(dateFilter).length > 0 ? { startedAt: dateFilter } : {};
 
-    const [wpSessions, gradcapVisitors, studywearVisitors] = await Promise.all([
+    const [gradcapStarted, studywearStarted, wpSessions, gradcapVisitors, studywearVisitors] = await Promise.all([
+      prisma.configuratorProgress.count({ where: whereProgressGradcap }),
+      prisma.configuratorProgress.count({ where: whereProgressStudywear }),
       prisma.session.count({
         where: {
           sourceApp: 'wordpress',
@@ -381,7 +381,8 @@ export const getAudienceGrowth = async (req, res) => {
 
     const visitors = await prisma.visitor.findMany({
       where,
-      orderBy: { firstVisitAt: 'asc' }
+      orderBy: { firstVisitAt: 'asc' },
+      select: { firstVisitAt: true, educationType: true, packagePreference: true },
     });
 
     const trendMap = new Map();
@@ -423,15 +424,18 @@ export const getExecutiveSummary = async (req, res) => {
       ]
     } : {};
 
-    const totalVisitors = await prisma.visitor.count({ where: whereVisitor });
-    const purchasedOrders = uniqueOrders(await prisma.order.findMany({
-      where: { status: 'purchased', ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {}) },
-    }));
+    const [totalVisitors, rawOrders, visitors] = await Promise.all([
+      prisma.visitor.count({ where: whereVisitor }),
+      prisma.order.findMany({
+        where: { status: 'purchased', ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {}) },
+      }),
+      prisma.visitor.findMany({ where: whereVisitor, select: { educationType: true, packagePreference: true } }),
+    ]);
+    const purchasedOrders = uniqueOrders(rawOrders);
     const totalConversions = purchasedOrders.length;
     const overallConversionRate = totalVisitors > 0 ? (totalConversions / totalVisitors) * 100 : 0;
     const totalRevenue = purchasedOrders.reduce((sum, order) => sum + Number(order.value || 0), 0);
 
-    const visitors = await prisma.visitor.findMany({ where: whereVisitor });
     const eduCounts = {};
     const pkgCounts = { premium: 0, luksus: 0, standard: 0, basic: 0 };
     visitors.forEach(v => {

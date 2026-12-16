@@ -177,6 +177,23 @@ model AdminUser {
   role         Role     @default(ADMIN)
   pageAccess   Json?    @default("[]")
   createdAt    DateTime @default(now())
+  twoFactorEnabled Boolean @default(false)
+  backupCodes      String? @db.LongText
+  authenticators   AdminAuthenticator[]
+}
+
+// 2FA authenticator apps (several per admin), same design as the Cap admin.
+model AdminAuthenticator {
+  id         BigInt    @id @default(autoincrement())
+  adminId    BigInt
+  name       String
+  secretEnc  String    @db.Text
+  verified   Boolean   @default(false)
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+  admin      AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId])
 }
 
 model SessionRecording {

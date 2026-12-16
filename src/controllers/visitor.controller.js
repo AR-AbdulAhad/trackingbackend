@@ -1,5 +1,5 @@
 import { saveTrackedOrder, uniqueOrders } from '../lib/orders.js';
-import { buildJourneys } from '../lib/journeys.js';
+import { buildJourneys, buildVisits } from '../lib/journeys.js';
 import { countVisitIfNew } from '../lib/visits.js';
 import crypto from 'crypto';
 import { prisma } from '../lib/prisma.js';
@@ -444,35 +444,40 @@ const EVENT_ORDER = [
 export const getVisitor = async (req, res) => {
   try {
     const visitorId = req.params.visitorId;
-    const visitor = await prisma.visitor.findUnique({
-      where: { visitorId },
-      include: {
-        events: { orderBy: { createdAt: 'asc' } },
-        sessions: { orderBy: { startedAt: 'desc' } },
-        orders: { orderBy: { createdAt: 'desc' } },
-        progress: { orderBy: { reachedAt: 'asc' } },
-        recordings: {
-          orderBy: { createdAt: 'desc' },
-          select: { id: true, duration: true, pageUrl: true, createdAt: true },
-        },
-      }
-    });
+    // The DB is remote (~190 ms per round trip): fetch the visitor and every relation at once
+    // instead of one query after another.
+    const [base, events, sessions, orders, progress, recordings, occurrences] = await Promise.all([
+      prisma.visitor.findUnique({ where: { visitorId } }),
+      prisma.event.findMany({ where: { visitorId }, orderBy: { createdAt: 'asc' } }),
+      prisma.session.findMany({ where: { visitorId }, orderBy: { startedAt: 'desc' } }),
+      prisma.order.findMany({ where: { visitorId }, orderBy: { createdAt: 'desc' } }),
+      prisma.configuratorProgress.findMany({ where: { visitorId }, orderBy: { reachedAt: 'asc' } }),
+      prisma.sessionRecording.findMany({
+        where: { visitorId },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, duration: true, pageUrl: true, createdAt: true },
+      }),
+      // Every tracked event (append-only), so each plan/category the visitor explored stays on record.
+      prisma.eventOccurrence.findMany({
+        where: { visitorId },
+        orderBy: { createdAt: 'asc' },
+        take: 5000,
+        select: { eventId: true, eventName: true, sourceApp: true, designId: true, eventParams: true, createdAt: true },
+      }),
+    ]);
 
-    if (!visitor) {
+    if (!base) {
       return res.status(404).json({ error: 'Visitor not found' });
     }
-
-    // Every tracked event (append-only), so each plan/category the visitor explored stays on record.
-    const occurrences = await prisma.eventOccurrence.findMany({
-      where: { visitorId },
-      orderBy: { createdAt: 'asc' },
-      take: 5000,
-      select: { eventId: true, eventName: true, sourceApp: true, designId: true, eventParams: true, createdAt: true },
-    });
+    const visitor = { ...base, events, sessions, orders, progress, recordings };
 
     const dedupedOrders = uniqueOrders(visitor.orders).sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
     const sanitized = sanitizeBigInt({ ...visitor, orders: dedupedOrders });
-    const journeys = buildJourneys(occurrences, sanitized.orders);
+    const journeys = buildJourneys(occurrences, sanitized.orders, sanitized.visitCount);
+    // Every visit (also those without a design), with how many designs started in it.
+    const visits = buildVisits(occurrences, sanitized.visitCount).map(v => ({
+      ...v, designCount: journeys.filter(j => j.visitNumber === v.visitNumber).length,
+    }));
 
     // --- Build ordered events object ---
     // Map raw events by eventName first
@@ -571,6 +576,7 @@ export const getVisitor = async (req, res) => {
       stepTracking,
       missedSteps,
       journeys,
+      visits,
     };
 
     res.status(200).json(result);

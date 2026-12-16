@@ -5,7 +5,7 @@ import bcrypt from 'bcryptjs';
 export const listUsers = async (req, res) => {
   try {
     const users = await prisma.adminUser.findMany({
-      select: { id: true, email: true, displayName: true, profilePhoto: true, role: true, pageAccess: true, createdAt: true },
+      select: { id: true, email: true, displayName: true, profilePhoto: true, role: true, pageAccess: true, createdAt: true, twoFactorEnabled: true },
       orderBy: { createdAt: 'asc' },
     });
     res.json(users.map(u => ({ ...u, id: Number(u.id) })));
