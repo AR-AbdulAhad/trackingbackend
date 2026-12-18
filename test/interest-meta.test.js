@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { updateInterestProfile, summarizeInterest, audienceNamesFor } from '../src/lib/interestProfile.js';
-import { buildMetaEvent, normalizePhone, sendMetaEvent } from '../src/lib/metaCapi.js';
+import { buildMetaEvent, normalizePhone, sendMetaEvent, isValidFbp } from '../src/lib/metaCapi.js';
 
 const view = (profile, extra = {}) => updateInterestProfile(profile, { eventName: 'view_item', sourceApp: 'gradcap_configurator', educationType: 'STX', packageType: 'premium', ...extra });
 
@@ -87,4 +87,11 @@ test('sendMetaEvent posts to the Graph API when configured', async () => {
   assert.equal(calls[0].body.test_event_code, 'TEST1');
   assert.equal(calls[0].body.data[0].event_id, 'purchase:A1');
   assert.equal(calls[0].body.data[0].event_name, 'Purchase');
+});
+
+test('fbp check accepts old and new Pixel cookie formats only', () => {
+  assert.equal(isValidFbp('fb.1.1797264605147.1521573405'), true);
+  assert.equal(isValidFbp('fb.1.1797264605147.1521573405.AQECAQIB'), true);
+  assert.equal(isValidFbp('fb.1.1.1.<script>'), false);
+  assert.equal(isValidFbp(undefined), false);
 });
