@@ -2,7 +2,7 @@ import { saveTrackedOrder } from '../lib/orders.js';
 import { countVisitIfNew, isServerSentEvent } from '../lib/visits.js';
 import { prisma } from '../lib/prisma.js';
 import { io } from '../index.js';
-import { sendMetaEvent, isMetaEvent } from '../lib/metaCapi.js';
+import { sendMetaEvent, isMetaEvent, isValidFbp } from '../lib/metaCapi.js';
 import { updateInterestProfile, summarizeInterest } from '../lib/interestProfile.js';
 import { sendGA4Event } from '../lib/ga4.js';
 import { normalizePackageType, normalizeEducationType, DEFAULT_CONFIGURATOR_STEPS, normalizeStepName, hashValue, sanitizeBigInt } from '../lib/constants.js';
@@ -208,7 +208,7 @@ export const processTrackEvent = async (data = {}, context = {}) => {
 
   // Browser identifiers let later server-side events (confirmed purchase) match the same person in Meta.
   if (!serverSent) {
-    if (typeof fbp === 'string' && /^fb\.\d\.\d+\.\d+$/.test(fbp)) visitorUpdate.fbp = fbp;
+    if (isValidFbp(fbp)) visitorUpdate.fbp = fbp;
     if (typeof fbc === 'string' && /^fb\.\d\.\d+\..{1,200}$/.test(fbc)) visitorUpdate.fbc = fbc;
     if (context.userAgent) visitorUpdate.lastUserAgent = String(context.userAgent).slice(0, 512);
     if (context.clientIp) visitorUpdate.lastIp = String(context.clientIp).split(',')[0].trim().slice(0, 64);

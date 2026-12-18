@@ -98,3 +98,6 @@ export async function sendMetaEvent(input, fetcher = fetch) {
     return false;
   }
 }
+
+// _fbp cookie: fb.<subdomain>.<creation ms>.<random>, newer Pixel versions append a short suffix.
+export const isValidFbp = value => typeof value === 'string' && /^fb\.\d\.\d+\.\d+(\.[A-Za-z0-9_-]{1,32})?$/.test(value);
