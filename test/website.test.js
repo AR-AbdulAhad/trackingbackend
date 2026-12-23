@@ -66,3 +66,16 @@ test('website report: pages, sources, actions and the website â†’ configurator â
   assert.deepEqual(report.sources.map(s => s.source).sort(), ['(direct) / (none)', 'facebook / paid', 'google / organic'], 'internal clicks are not a source');
   assert.deepEqual(report.actions, [{ eventName: 'configurator_entry_click', count: 1 }]);
 });
+
+test('event snapshot: a parallel insert of the same visitor and event becomes an update, not a 500', async () => {
+  const { saveEventSnapshot } = await import('../src/lib/eventSnapshot.js');
+  const calls = [];
+  const db = { event: {
+    upsert: async () => { calls.push('upsert'); throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' }); },
+    update: async ({ where, data }) => { calls.push(['update', where.visitorId_eventName.eventName, data.eventParams.percent_scrolled]); },
+  } };
+  await saveEventSnapshot(db, 'v1', 'scroll_depth', { sourceApp: 'wordpress', eventParams: { percent_scrolled: 50 } });
+  assert.deepEqual(calls, ['upsert', ['update', 'scroll_depth', 50]]);
+  db.event.upsert = async () => { throw Object.assign(new Error('db down'), { code: 'P1001' }); };
+  await assert.rejects(saveEventSnapshot(db, 'v1', 'x', {}), /db down/, 'other errors still surface');
+});
