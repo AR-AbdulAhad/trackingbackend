@@ -40,3 +40,24 @@ To seed an initial admin user, you can run a script or insert directly into your
 INSERT INTO `AdminUser` (`email`, `passwordHash`, `createdAt`) VALUES ('admin@studentlife.dk', 'HASHED_PASSWORD_HERE', NOW());
 ```
 (You can generate a bcrypt hash using a simple node script or online tool).
+
+## studentlife.dk website tracking
+
+`Cap/wordpress/studentlife-tracker.js` sends what visitors do on studentlife.dk (page views, time on
+page, scroll, configurator clicks, popup, education choice, contact/outbound clicks, form submits)
+to `POST /api/events/track` with `sourceApp: "wordpress"`. The visitor cookie is shared with the
+configurator, so a visitor keeps one history across both.
+
+- Visitors (`GET /api/reports/visitors?section=configurator|website`): every person is in exactly
+  one section. `configurator`: used a configurator (or ordered); their studentlife.dk history is in
+  their profile (`siteActivity`, `src/lib/siteActivity.js`). `website`: only browsed studentlife.dk.
+  The response has `sectionCounts` for both tabs.
+- `GET /api/reports/website-overview?from&to` (`src/lib/websiteReport.js`): visitors, page views,
+  top pages, sources, actions, and the studentlife.dk → configurator → checkout → purchase funnel.
+  Used by the Marketing and Customer Journey pages.
+- Visitors who deny analytics cookies are tracked anonymously via `POST /api/events/anonymous`
+  (see `src/controllers/anonymous.controller.js`): no Visitor row, visitorId `anonymous`, no IP,
+  user agent, cookie, GA/Meta id or personal data; only a random per-page-load id links the events
+  of one page load. They count in the website report ("anonymous page views"), never in profiles.
+- `GA4_MP_DEBUG=true` (tests, staging) sends server GA hits to Google's validation endpoint.
+- No database migration is needed for any of this.

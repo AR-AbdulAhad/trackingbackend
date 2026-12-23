@@ -1,15 +1,16 @@
 import { saveTrackedOrder } from '../lib/orders.js';
-import { countVisitIfNew, isServerSentEvent } from '../lib/visits.js';
+import { countVisitIfNew, isServerSentEvent, PASSIVE_EVENTS } from '../lib/visits.js';
 import { prisma } from '../lib/prisma.js';
 import { io } from '../index.js';
 import { sendMetaEvent, isMetaEvent, isValidFbp } from '../lib/metaCapi.js';
 import { updateInterestProfile, summarizeInterest } from '../lib/interestProfile.js';
 import { sendGA4Event } from '../lib/ga4.js';
+import { trafficSource } from '../lib/siteActivity.js';
 import { normalizePackageType, normalizeEducationType, DEFAULT_CONFIGURATOR_STEPS, normalizeStepName, hashValue, sanitizeBigInt } from '../lib/constants.js';
 import { normalizeSchoolName } from '../lib/schools.js';
 
 export const processTrackEvent = async (data = {}, context = {}) => {
-  const { visitorId, eventName: incomingName, eventParams = {}, sourceApp, analyticsOwner, consent, fbp, fbc, eventSourceUrl } = data;
+  const { visitorId, eventName: incomingName, eventParams: rawParams, sourceApp, analyticsOwner, consent, fbp, fbc, eventSourceUrl } = data;
   const eventName = ({ begin_checkout: 'checkout_started' })[incomingName] || incomingName;
   // A public browser event must never become evidence of a paid cap order.
   if (sourceApp === 'gradcap_configurator' && ['purchase', 'purchase_completed'].includes(eventName) && !context.confirmedPayment) {
@@ -19,6 +20,12 @@ export const processTrackEvent = async (data = {}, context = {}) => {
   if (!visitorId || !eventName || !sourceApp) {
     throw new Error('visitorId, eventName, and sourceApp are required');
   }
+
+  // Server-sent events (confirmed purchase from the payment backend) are not customer visits.
+  const serverSent = isServerSentEvent(analyticsOwner, context);
+  const eventParams = rawParams && typeof rawParams === 'object' ? rawParams : {};
+  // Passive events (page left) are not activity: they must not start a visit or move "last active".
+  const passive = PASSIVE_EVENTS.has(eventName);
 
   // Preserve every event for per-design investigation; replays keep the same event_id.
   if (eventParams.event_id) {
@@ -53,10 +60,8 @@ export const processTrackEvent = async (data = {}, context = {}) => {
     }
   }
 
-  // Server-sent events (confirmed purchase from the payment backend) are not customer visits.
-  const serverSent = isServerSentEvent(analyticsOwner, context);
   // Visits are counted from 30-minute inactivity gaps in the customer's own browser activity.
-  if (!serverSent) await countVisitIfNew(prisma, visitorId).catch(err => console.warn('[Events] visit count failed:', err.message));
+  if (!serverSent && !passive) await countVisitIfNew(prisma, visitorId).catch(err => console.warn('[Events] visit count failed:', err.message));
 
   // Prepare enriched event parameters
   let finalEventParams = eventParams || {};
@@ -112,6 +117,18 @@ export const processTrackEvent = async (data = {}, context = {}) => {
       total_steps: totalSteps,
       percentage: calculatedPct,
       all_steps: allSteps,
+    };
+  } else if (eventName === 'page_view' && sourceApp === 'wordpress') {
+    // studentlife.dk: the snapshot keeps the latest page plus running totals for the visitor list.
+    const previous = (await prisma.event.findUnique({ where: { visitorId_eventName: { visitorId, eventName } } }))?.eventParams || {};
+    const pagesSeen = Array.isArray(previous.pages_seen) ? previous.pages_seen : [];
+    finalEventParams = {
+      ...eventParams,
+      page_views: (Number(previous.page_views) || 0) + 1,
+      pages_seen: pagesSeen.includes(eventParams.page_path) || !eventParams.page_path ? pagesSeen : [...pagesSeen, eventParams.page_path].slice(-50),
+      first_page: previous.first_page || eventParams.page_path || null,
+      first_seen_at: previous.first_seen_at || new Date().toISOString(),
+      landing_source: previous.landing_source || trafficSource(eventParams),
     };
   } else if (['configurator_completed', 'checkout_started', 'purchase_completed', 'purchase', 'add_to_cart'].includes(eventName)) {
     // Carry forward visited/skipped step breakdown to checkout & order events
@@ -221,7 +238,7 @@ export const processTrackEvent = async (data = {}, context = {}) => {
         where: { visitorId },
         data: {
           ...visitorUpdate,
-          ...(serverSent ? {} : { lastVisitAt: new Date() }),
+          ...(serverSent || passive ? {} : { lastVisitAt: new Date() }),
         }
       });
       if (updatedVisitor) {
@@ -311,6 +328,7 @@ export const processTrackEvent = async (data = {}, context = {}) => {
       isAlreadyPurchased = result.alreadyPurchased;
     }
 
+
     // GA4 is owned by the browser (gtag) and by the payment backend (Measurement Protocol purchase),
     // so the server only forwards to GA4 for other, server-originated callers.
     if (!isAlreadyPurchased && analyticsOwner !== 'browser' && analyticsOwner !== 'payment_backend' && consent?.analytics_storage === 'granted') {
@@ -377,7 +395,12 @@ export const trackEvent = async (req, res) => {
   try {
     const clientIp = req.headers['x-forwarded-for'] || req.socket?.remoteAddress;
     const userAgent = req.headers['user-agent'];
-    const result = await processTrackEvent(req.body, { clientIp, userAgent });
+    // Page-leave beacons arrive as text/plain (no CORS preflight), so parse them here.
+    let body = req.body;
+    if (typeof body === 'string') {
+      try { body = JSON.parse(body); } catch { return res.status(400).json({ error: 'Invalid JSON body' }); }
+    }
+    const result = await processTrackEvent(body, { clientIp, userAgent });
     res.status(200).json(result);
   } catch (error) {
     if (error.message?.includes('required')) {

@@ -1,10 +1,13 @@
 import { Router } from 'express';
 import { authorizedPaymentSender } from '../lib/confirmedPayment.js';
 import { processTrackEvent, trackEvent } from '../controllers/events.controller.js';
+import { trackAnonymousEvent } from '../controllers/anonymous.controller.js';
 
 const router = Router();
 
 router.post('/track', trackEvent);
+// Cookieless, anonymous events (analytics cookies denied): no visitor, no ids, no IP.
+router.post('/anonymous', trackAnonymousEvent);
 router.post('/confirmed-purchase', async (req, res) => {
   if (!authorizedPaymentSender(req.headers.authorization, process.env.PAYMENT_TRACKING_TOKEN)) return res.status(401).json({ error: 'Unauthorized' });
   const { visitorId, eventParams, consent: rawConsent } = req.body || {};

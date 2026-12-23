@@ -1,5 +1,5 @@
 import { DEFAULT_CONFIGURATOR_STEPS, normalizeStepName, normalizeEducationType, normalizePackageType } from './constants.js';
-import { VISIT_GAP_MS } from './visits.js';
+import { VISIT_GAP_MS, PASSIVE_EVENTS } from './visits.js';
 
 // One journey = one configurator design (design_id). The cap configurator starts a new
 // design_id whenever the visitor switches education/package, so every plan/category a
@@ -25,7 +25,7 @@ function findOrder(orders, params) {
 // latest visit matches "Total visits"; older visits recorded before event history have no designs.
 export function buildVisits(occurrences = [], visitCount = 0) {
   const times = occurrences
-    .filter(o => !PURCHASE_EVENTS.has(o.eventName))
+    .filter(o => !PURCHASE_EVENTS.has(o.eventName) && !PASSIVE_EVENTS.has(o.eventName))
     .map(o => ts(o.createdAt))
     .sort((a, b) => a - b);
   const visits = [];
