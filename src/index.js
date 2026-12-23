@@ -49,6 +49,8 @@ app.options(/.*/, corsMiddleware); // Explicit preflight handler (Express 5 comp
 
 app.use(morgan('dev'));
 app.use(express.json({ limit: '10mb' })); // increased for rrweb event batches
+// navigator.sendBeacon (page left) posts text/plain to avoid a CORS preflight.
+app.use(['/api/events/track', '/api/events/anonymous'], express.text({ type: 'text/plain', limit: '64kb' }));
 
 // Routes
 app.use('/api/visitor', visitorRoutes);

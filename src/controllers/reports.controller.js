@@ -2,6 +2,7 @@ import { uniqueOrders } from '../lib/orders.js';
 import { prisma } from '../lib/prisma.js';
 import { normalizeEducationType, normalizePackageType, EDUCATION_TYPES } from '../lib/constants.js';
 import { getSchoolAggregationKey, normalizeSchoolName } from '../lib/schools.js';
+import { buildWebsiteReport } from '../lib/websiteReport.js';
 
 // Dates picked in the dashboard are Danish calendar days (same as the GA4 property), not UTC days.
 const DK_ZONE = 'Europe/Copenhagen';
@@ -468,9 +469,49 @@ export const getExecutiveSummary = async (req, res) => {
   }
 };
 
+// studentlife.dk website: visitors, pages, sources, actions and the website → configurator → order funnel.
+export const getWebsiteOverview = async (req, res) => {
+  try {
+    res.json(await buildWebsiteReport(prisma, getDateFilter(req.query.from, req.query.to)));
+  } catch (error) {
+    console.error('[Website overview]', error);
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+};
+
+// Visitors are shown in two sections, each person in exactly one:
+// - website: was on studentlife.dk but never opened a configurator (and has no order),
+// - configurator: everyone else; their studentlife.dk history is shown inside their profile.
+const CONFIGURATOR_APP_LIST = ['gradcap_configurator', 'studywear_configurator'];
+export const WEBSITE_ONLY_FILTER = {
+  AND: [
+    { events: { some: { sourceApp: 'wordpress' } } },
+    { events: { none: { sourceApp: { in: CONFIGURATOR_APP_LIST } } } },
+    { orders: { none: {} } },
+  ],
+};
+const sectionFilter = section => (section === 'website' ? WEBSITE_ONLY_FILTER : section === 'configurator' ? { NOT: WEBSITE_ONLY_FILTER } : null);
+
+// Short studentlife.dk summary for the list, from the event snapshots (no history scan).
+function websiteSummary(events = []) {
+  const pageView = events.find(e => e.eventName === 'page_view' && e.sourceApp === 'wordpress');
+  if (!pageView) return null;
+  const p = pageView.eventParams || {};
+  return {
+    pageViews: Number(p.page_views) || 1,
+    pagesSeen: Array.isArray(p.pages_seen) ? p.pages_seen.length : 1,
+    firstPage: p.first_page || null,
+    lastPage: p.page_path || null,
+    lastPageTitle: p.page_title || null,
+    landingSource: p.landing_source || null,
+    lastSeenAt: pageView.updatedAt,
+    clickedConfigurator: events.some(e => e.eventName === 'configurator_entry_click'),
+  };
+}
+
 export const getVisitors = async (req, res) => {
   try {
-    const { search = '', educationType = '', packageType = '', purchased = '' } = req.query;
+    const { search = '', educationType = '', packageType = '', purchased = '', section = '' } = req.query;
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
     const skip = (page - 1) * limit;
@@ -491,6 +532,8 @@ export const getVisitors = async (req, res) => {
     }
     if (purchased === 'yes') where.orders = { some: { status: 'purchased' } };
     if (purchased === 'no') where.orders = { none: { status: 'purchased' } };
+    const sectionWhere = sectionFilter(section);
+    if (sectionWhere) where.AND = [sectionWhere];
     const term = String(search).trim();
     if (term) {
       where.OR = [
@@ -514,25 +557,36 @@ export const getVisitors = async (req, res) => {
           },
           events: {
             where: {
-              eventName: { in: ['iframe_crash', 'iframe_stuck', 'playcanvas_crash'] }
+              OR: [
+                { eventName: { in: ['iframe_crash', 'iframe_stuck', 'playcanvas_crash'] } },
+                { sourceApp: 'wordpress', eventName: { in: ['page_view', 'configurator_entry_click'] } },
+              ],
             },
-            select: { id: true, eventName: true, eventParams: true, createdAt: true }
+            select: { id: true, eventName: true, sourceApp: true, eventParams: true, createdAt: true, updatedAt: true }
           },
           _count: { select: { orders: true, sessions: true } }
         }
       }),
-      prisma.visitor.count({ where })
+      prisma.visitor.count({ where }),
+    ]);
+    // Tab counts: same filters, per section.
+    const { AND: _section, ...baseWhere } = where;
+    const [configuratorCount, websiteCount] = await Promise.all([
+      prisma.visitor.count({ where: { ...baseWhere, AND: [{ NOT: WEBSITE_ONLY_FILTER }] } }),
+      prisma.visitor.count({ where: { ...baseWhere, AND: [WEBSITE_ONLY_FILTER] } }),
     ]);
 
     const safeVisitors = visitors.map(v => {
       const ordersList = uniqueOrders(v.orders || []);
-      const crashEvents = v.events || [];
+      const crashEvents = (v.events || []).filter(e => ['iframe_crash', 'iframe_stuck', 'playcanvas_crash'].includes(e.eventName));
+      const website = websiteSummary(v.events || []);
       const totalSpent = ordersList.reduce((sum, o) => sum + (Number(o.value) || 0), 0);
       return {
         ...v,
         id: Number(v.id),
         orders: ordersList.map(o => ({ ...o, id: Number(o.id) })),
         events: crashEvents.map(e => ({ ...e, id: Number(e.id) })),
+        website,
         hasCrash: crashEvents.length > 0,
         crashCount: crashEvents.length,
         totalSpent,
@@ -546,6 +600,7 @@ export const getVisitors = async (req, res) => {
       page,
       limit,
       pages: Math.max(1, Math.ceil(total / limit)),
+      sectionCounts: { configurator: configuratorCount, website: websiteCount },
     });
   } catch (error) {
     console.error(error);

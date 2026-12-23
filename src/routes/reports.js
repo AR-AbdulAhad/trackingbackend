@@ -10,6 +10,7 @@ import {
   getAudienceGrowth,
   getExecutiveSummary,
   getVisitors,
+  getWebsiteOverview,
 } from '../controllers/reports.controller.js';
 import { cachedReport } from '../lib/responseCache.js';
 
@@ -25,6 +26,7 @@ router.get('/entry-rate', cachedReport(getEntryRate));
 router.get('/audience-growth', cachedReport(getAudienceGrowth));
 router.get('/executive-summary', cachedReport(getExecutiveSummary));
 router.get('/visitors', cachedReport(getVisitors));
+router.get('/website-overview', cachedReport(getWebsiteOverview));
 
 export default router;
 

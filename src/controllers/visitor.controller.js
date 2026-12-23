@@ -1,5 +1,6 @@
 import { saveTrackedOrder, uniqueOrders } from '../lib/orders.js';
 import { buildJourneys, buildVisits } from '../lib/journeys.js';
+import { buildSiteActivity } from '../lib/siteActivity.js';
 import { countVisitIfNew } from '../lib/visits.js';
 import crypto from 'crypto';
 import { prisma } from '../lib/prisma.js';
@@ -478,6 +479,8 @@ export const getVisitor = async (req, res) => {
     const visits = buildVisits(occurrences, sanitized.visitCount).map(v => ({
       ...v, designCount: journeys.filter(j => j.visitNumber === v.visitNumber).length,
     }));
+    // Pages seen per visit and which systems (our tracker, GA4, Meta) tracked them.
+    const siteActivity = buildSiteActivity(occurrences, visits);
 
     // --- Build ordered events object ---
     // Map raw events by eventName first
@@ -577,6 +580,7 @@ export const getVisitor = async (req, res) => {
       missedSteps,
       journeys,
       visits,
+      siteActivity,
     };
 
     res.status(200).json(result);
