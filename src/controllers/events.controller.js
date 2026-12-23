@@ -8,6 +8,7 @@ import { sendGA4Event } from '../lib/ga4.js';
 import { trafficSource } from '../lib/siteActivity.js';
 import { normalizePackageType, normalizeEducationType, DEFAULT_CONFIGURATOR_STEPS, normalizeStepName, hashValue, sanitizeBigInt } from '../lib/constants.js';
 import { normalizeSchoolName } from '../lib/schools.js';
+import { saveEventSnapshot } from '../lib/eventSnapshot.js';
 
 export const processTrackEvent = async (data = {}, context = {}) => {
   const { visitorId, eventName: incomingName, eventParams: rawParams, sourceApp, analyticsOwner, consent, fbp, fbc, eventSourceUrl } = data;
@@ -153,24 +154,7 @@ export const processTrackEvent = async (data = {}, context = {}) => {
   }
 
   // 1. Upsert into Event table (one event object per eventName, updated continuously)
-  await prisma.event.upsert({
-    where: {
-      visitorId_eventName: {
-        visitorId,
-        eventName,
-      },
-    },
-    update: {
-      sourceApp,
-      eventParams: finalEventParams,
-    },
-    create: {
-      visitorId,
-      eventName,
-      sourceApp,
-      eventParams: finalEventParams,
-    },
-  });
+  await saveEventSnapshot(prisma, visitorId, eventName, { sourceApp, eventParams: finalEventParams });
 
   // Sync visitor attributes if provided in eventParams
   const pkg = normalizePackageType(eventParams?.cap_package || eventParams?.package || eventParams?.packageType || eventParams?.packageName || eventParams?.pakke || eventParams?.packagePreference);
